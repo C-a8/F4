@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Registro de teléfonos</title>
+<style>
+  body { font-family: Arial, sans-serif; margin: 0; padding: clamp(6px, 2.5vw, 16px); background: #fff; color: #1b2430; font-size: clamp(13px, min(3.6vw, 1.9vh), 16px); line-height: 1.25; }
+  main { max-width: 400px; margin: auto; }
+  h1 { font-size: clamp(16px, min(4.6vw, 2.5vh), 20px); margin: 0; }
+  p { margin: 0.35em 0; }
+  label { display: block; margin-top: 0.4em; font-weight: bold; }
+  input, select { width: 100%; box-sizing: border-box; font-size: 16px; height: 2.2em; padding: 0 0.4em; margin-top: 0.2em; border: 1px solid #778; border-radius: 6px; background: #fff; }
+  .fila { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+  a.boton { display: block; margin-top: 0.7em; padding: 0.65em; text-align: center; background: #1d4f91; color: #fff; border-radius: 6px; text-decoration: none; font-weight: bold; }
+  a.boton.espera { background: #8a9099; }
+  a.boton.listo { background: #0b6b4f; }
+  #aviso { min-height: 1.2em; margin: 4px 0 0; text-align: center; }
+</style>
+</head>
+<body>
+<main>
+  <h1><u>Registro de teléfono para notificaciones</u></h1>
+  <p><b>Sr./a propietario/a:</b> por favor, complete sus datos y envíelos por WhatsApp a la administración del consorcio. Su número telefónico será válido como <b>domicilio electrónico</b> a efectos de notificaciones.</p>
+  <p>Recuerde avisar cualquier cambio posterior. Tras completar sus datos, presione <b>Continuar</b>.</p>
+
+  <div class="fila">
+    <div><label for="torre">Torre</label>
+    <select id="torre"><option value="">Elegir</option><option>1920</option><option>1940</option></select></div>
+    <div><label for="piso">Piso</label>
+    <input id="piso" inputmode="numeric" maxlength="2" placeholder="1-15"></div>
+    <div><label for="dpto">Depto.</label>
+    <select id="dpto"><option value="">-</option><option>A</option><option>B</option><option>C</option><option>D</option></select></div>
+  </div>
+
+  <label for="tel">Teléfono (con código de área)</label>
+  <input id="tel" type="tel">
+
+  <label for="nombre">Apellido y nombre</label>
+  <input id="nombre" maxlength="80">
+
+  <a class="boton" id="continuar" href="#" target="_blank" rel="noopener">Continuar</a>
+  <p id="aviso" role="status"></p>
+</main>
+
+<script>
+  // URL de la implementación de Apps Script (termina en /exec)
+  var URL_SCRIPT = 'https://script.google.com/macros/s/AKfycbz-wEKuxWKjjNB7lJChxOpZwg5f28eLw9OccY1Oeyolh_1KyHo0je8bd8xyxIxhuW-k/exec';
+  
+  function valor(id) { return document.getElementById(id).value.trim(); }
+  function avisar(texto) { document.getElementById('aviso').textContent = texto; }
+
+  // Deja el teléfono como código de área + número (10 dígitos)
+  function normalizar(texto) {
+    var n = texto.replace(/\D/g, '');
+    if (n.length > 10 && n.indexOf('54') === 0) n = n.slice(2);
+    if (n.length > 10 && n.charAt(0) === '9') n = n.slice(1);
+    if (n.charAt(0) === '0') n = n.slice(1);
+    if (n.length === 12) {
+      var posiciones = n.indexOf('11') === 0 ? [2] : [3, 4];
+      for (var i = 0; i < posiciones.length; i++) {
+        var p = posiciones[i];
+        if (n.substr(p, 2) === '15') { n = n.slice(0, p) + n.slice(p + 2); break; }
+      }
+    }
+    return /^(11\d{8}|[23]\d{9})$/.test(n) ? n : '';
+  }
+
+  var estado = 'inicio';
+  var CAMPOS = ['torre', 'piso', 'dpto', 'tel', 'nombre'];
+  function bloquear(si) {
+    CAMPOS.forEach(function (id) { document.getElementById(id).disabled = si; });
+  }
+
+  document.getElementById('continuar').addEventListener('click', function (e) {
+    if (estado === 'listo') return; // abre WhatsApp
+    e.preventDefault();
+    if (estado === 'guardando') return;
+
+    var boton = this;
+    var d = { torre: valor('torre'), piso: valor('piso'), dpto: valor('dpto'),
+              tel: normalizar(valor('tel')), nombre: valor('nombre') };
+    var error = '';
+    if (!d.torre) error = 'Elija la torre.';
+    else if (!/^\d+$/.test(d.piso) || +d.piso < 1 || +d.piso > 15) error = 'El piso debe ser un número del 1 al 15.';
+    else if (!d.dpto) error = 'Elija el departamento.';
+    else if (!d.tel) error = 'Escriba el teléfono con código de área (10 números, sin 15).';
+    else if (!d.nombre) error = 'Escriba su apellido y nombre.';
+    if (error) { avisar(error); return; }
+
+    estado = 'guardando';
+    bloquear(true);
+    boton.className = 'boton espera';
+    avisar('Estamos guardando sus datos...');
+
+    // Se envía como texto simple para evitar el bloqueo CORS del navegador
+    fetch(URL_SCRIPT, { method: 'POST', body: JSON.stringify(d) })
+      .then(function (r) { return r.json(); })
+      .then(function (res) {
+        if (!res.ok) throw new Error('No guardado');
+        var NUMERO = res.numero; // llega desde Codigo.gs
+        var texto = encodeURIComponent('Soy ' + d.nombre + ', Torre ' + d.torre +
+          ', piso ' + (+d.piso) + ', depto. ' + d.dpto +
+          '. Constituyo mi número ' + d.tel + ' como domicilio electrónico a efectos de notificaciones. Me comprometo a avisar cualquier cambio posterior.');
+        // Abre la aplicación de WhatsApp instalada en el equipo
+        boton.href = 'whatsapp://send?phone=' + NUMERO + '&text=' + texto;
+        boton.target = '_top';
+        estado = 'listo';
+        boton.className = 'boton listo';
+        boton.textContent = 'Clic para enviar el WhatsApp';
+        avisar('Después de enviarlo, puede cerrar este formulario.');
+      })
+      .catch(function () {
+        estado = 'inicio';
+        bloquear(false);
+        boton.className = 'boton';
+        avisar('No se pudieron guardar los datos. Toque Continuar otra vez.');
+      });
+  });
+</script>
+</body>
+</html>
